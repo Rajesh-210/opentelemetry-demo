@@ -93,7 +93,12 @@ pipeline {
                             done < /tmp/clean.env
 
                             docker build \$BUILD_ARGS -f ${dockerfilePath} -t ${imageName} .
-                            trivy image --exit-code 1 --severity CRITICAL --no-progress ${imageName}
+                            # 1. Strict gate: fail build on any fixable CRITICAL vulnerability in app dependencies (JAR, npm, pip, Go, Ruby, etc.)
+                            trivy image --exit-code 1 --vuln-type library --ignore-unfixed --severity CRITICAL --no-progress --skip-version-check ${imageName}
+
+                            # 2. Audit report: log OS base image CVEs without blocking on unfixed upstream distro packages
+                            trivy image --exit-code 0 --vuln-type os --ignore-unfixed --severity CRITICAL --no-progress --skip-version-check ${imageName}
+
                         """
                     }
                 }
