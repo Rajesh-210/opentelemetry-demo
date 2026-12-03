@@ -1,0 +1,2 @@
+# Windows-only batch file command injection (all containers run on Linux)
+CVE-2026-137199
