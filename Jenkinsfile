@@ -72,17 +72,28 @@ pipeline {
                     services.each { svc ->
                         def imageName = "${REGISTRY}/${REGISTRY_USER}/otel-demo-${svc}:${IMAGE_TAG}"
                         def dockerfilePath = (svc == 'cart') ? "src/cart/src/Dockerfile" : "src/${svc}/Dockerfile"
-                        sh """
+                        
+                            sh """#!/bin/bash
+                            set -e
+
+                            # Strip inline comments & empty lines into a clean temp env file
+                            sed -e 's/[[:space:]]*#.*//' -e '/^[[:space:]]*\$/d' .env > /tmp/clean.env
+
+                            # Export all variables into Bash so nested references expand
                             set -a
-                            source <(sed -e 's/#.*//' -e '/^[[:space:]]*\$/d' .env)
+                            source /tmp/clean.env
                             set +a
-                            
-                            BUILD_ARGS=\$(sed -e 's/#.*//' -e '/^[[:space:]]*\$/d' .env | cut -d= -f1 | xargs -I{} echo "--build-arg {}=\${{}}")
-                            
+
+                            # Build --build-arg flags safely
+                            BUILD_ARGS=""
+                            while IFS='=' read -r key _; do
+                                if [[ -n "\$key" ]]; then
+                                    BUILD_ARGS="\$BUILD_ARGS --build-arg \$key=\${!key}"
+                                fi
+                            done < /tmp/clean.env
+
                             docker build \$BUILD_ARGS -f ${dockerfilePath} -t ${imageName} .
-                            
-                            # Scan the tagged image with Trivy
-                            trivy image --exit-code 1 --severity CRITICAL --no-progress "${imageName}"
+                            trivy image --exit-code 1 --severity CRITICAL --no-progress ${imageName}
                         """
                     }
                 }
