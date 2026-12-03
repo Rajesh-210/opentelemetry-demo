@@ -1,0 +1,144 @@
+pipeline {
+    agent any
+
+    parameters {
+        booleanParam(
+            name: 'BUILD_ALL_SERVICES',
+            defaultValue: false,
+            description: 'Force build and deploy all microservices instead of only Git-changed services'
+        )
+    }
+
+    environment {
+        REGISTRY          = 'docker.io'
+        REGISTRY_USER     = 'chilukurir'
+        IMAGE_TAG         = "${env.GIT_COMMIT.take(7)}-${env.BUILD_NUMBER}"
+        K8S_NAMESPACE     = 'otel-demo'
+        HELM_RELEASE      = 'my-otel-demo'
+        VALUES_FILE       = '/var/lib/jenkins/values-lite.yaml'
+
+        REGISTRY_CREDS_ID = 'dockerhub-credentials'
+        KUBECONFIG_CREDS  = 'k8s-prod-kubeconfig'
+
+        ALL_SERVICES      = 'accounting ad cart checkout currency email flagd-ui fraud-detection frontend frontend-proxy image-provider load-generator payment product-catalog quote recommendation shipping'
+    }
+
+    options {
+        buildDiscarder(logRotator(numToKeepStr: '5'))
+        timeout(time: 45, unit: 'MINUTES')
+        disableConcurrentBuilds()
+    }
+
+    stages {
+        stage('1. Checkout & Secret Scan') {
+            steps {
+                checkout scm
+                sh 'gitleaks detect --source . --verbose --redact --exit-code 1'
+            }
+        }
+
+        stage('2. Detect Changed Microservices') {
+            steps {
+                script {
+                    env.TARGET_SERVICES = ""
+                    if (params.BUILD_ALL_SERVICES) {
+                        env.TARGET_SERVICES = env.ALL_SERVICES
+                    } else {
+                        def changedFiles = sh(
+                            script: "git diff --name-only HEAD~1 HEAD || true",
+                            returnStdout: true
+                        ).trim()
+
+                        def detected = []
+                        env.ALL_SERVICES.split(' ').each { svc ->
+                            if (changedFiles.contains("src/${svc}/")) {
+                                detected.add(svc)
+                            }
+                        }
+                        env.TARGET_SERVICES = detected.join(' ')
+                    }
+                    echo "Services queued for build: ${env.TARGET_SERVICES ?: 'NONE (Baseline/Config deploy)'}"
+                }
+            }
+        }
+
+        stage('3. Build & Trivy Scan Changed Images') {
+            when {
+                expression { return env.TARGET_SERVICES?.trim() }
+            }
+            steps {
+                script {
+                    def services = env.TARGET_SERVICES.split(' ')
+                    services.each { svc ->
+                        def imageName = "${REGISTRY}/${REGISTRY_USER}/otel-demo-${svc}:${IMAGE_TAG}"
+                        sh """
+                            docker build -f src/${svc}/Dockerfile -t ${imageName} .
+                            trivy image --exit-code 1 --severity CRITICAL --no-progress ${imageName}
+                        """
+                    }
+                }
+            }
+        }
+
+        stage('4. Push Verified Images to Registry') {
+            when {
+                expression { return env.TARGET_SERVICES?.trim() }
+            }
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: "${REGISTRY_CREDS_ID}",
+                    usernameVariable: 'DOCKER_USER',
+                    passwordVariable: 'DOCKER_PASS'
+                )]) {
+                    script {
+                        sh 'echo "$DOCKER_PASS" | docker login ${REGISTRY} -u "$DOCKER_USER" --password-stdin'
+                        env.TARGET_SERVICES.split(' ').each { svc ->
+                            def imageName = "${REGISTRY}/${REGISTRY_USER}/otel-demo-${svc}:${IMAGE_TAG}"
+                            sh "docker push ${imageName}"
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('5. Deploy to Kubernetes via Helm') {
+            steps {
+                withCredentials([file(credentialsId: "${KUBECONFIG_CREDS}", variable: 'KUBECONFIG')]) {
+                    script {
+                        def helmSetFlags = ""
+                        if (env.TARGET_SERVICES?.trim()) {
+                            env.TARGET_SERVICES.split(' ').each { svc ->
+                                def helmKey = svc.replaceAll(/-([a-z])/) { it[1].toUpperCase() }
+                                helmSetFlags += " --set components.${helmKey}.imageOverride.repository=${REGISTRY}/${REGISTRY_USER}/otel-demo-${svc}"
+                                helmSetFlags += " --set components.${helmKey}.imageOverride.tag=${IMAGE_TAG}"
+                            }
+                        }
+
+                        sh """
+                            helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
+                            helm repo update
+
+                            kubectl create namespace ${K8S_NAMESPACE} --dry-run=client -o yaml | kubectl apply -f -
+
+                            helm upgrade --install ${HELM_RELEASE} open-telemetry/opentelemetry-demo \
+                                --namespace ${K8S_NAMESPACE} \
+                                -f ${VALUES_FILE} \
+                                ${helmSetFlags} \
+                                --wait --timeout 10m
+                        """
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'docker logout ${REGISTRY} || true'
+            sh 'docker image prune -f || true'
+        }
+        success {
+            echo "OpenTelemetry Astronomy Shop deployed to namespace '${K8S_NAMESPACE}'!"
+        }
+    }
+}
