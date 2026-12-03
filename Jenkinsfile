@@ -72,7 +72,9 @@ pipeline {
                     services.each { svc ->
                         def imageName = "${REGISTRY}/${REGISTRY_USER}/otel-demo-${svc}:${IMAGE_TAG}"
                         sh """
-                            docker build -f src/${svc}/Dockerfile -t ${imageName} .
+                            # Convert root .env variables into --build-arg flags
+                            BUILD_ARGS=\$(grep -v '^#' .env | grep '=' | sed 's/^/--build-arg /' | tr '\\n' ' ')
+                            docker build \$BUILD_ARGS -f src/${svc}/Dockerfile -t ${imageName} .
                             trivy image --exit-code 1 --severity CRITICAL --no-progress ${imageName}
                         """
                     }
