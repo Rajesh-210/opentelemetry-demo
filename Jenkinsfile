@@ -72,10 +72,15 @@ pipeline {
                     services.each { svc ->
                         def imageName = "${REGISTRY}/${REGISTRY_USER}/otel-demo-${svc}:${IMAGE_TAG}"
                         sh """
-                            # Convert root .env variables into --build-arg flags
-                            BUILD_ARGS=\$(grep -v '^#' .env | grep '=' | sed 's/^/--build-arg /' | tr '\\n' ' ')
-                            docker build \$BUILD_ARGS -f src/${svc}/Dockerfile -t ${imageName} .
-                            trivy image --exit-code 1 --severity CRITICAL --no-progress ${imageName}
+                            # Build using docker compose so .env comments, variables, and Dockerfile paths resolve cleanly
+                            docker compose build ${svc}
+                            
+                            # Tag the locally built compose image with your registry & commit SHA tag
+                            COMPOSE_IMG=\$(docker compose config --images ${svc})
+                            docker tag "\${COMPOSE_IMG}" "${imageName}"
+                            
+                            # Scan the tagged image with Trivy
+                            trivy image --exit-code 1 --severity CRITICAL --no-progress "${imageName}"
                         """
                     }
                 }
