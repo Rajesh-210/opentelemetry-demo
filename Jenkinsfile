@@ -135,12 +135,13 @@ pipeline {
                         def helmSetFlags = ""
                         if (env.TARGET_SERVICES?.trim()) {
                             env.TARGET_SERVICES.split(' ').each { svc ->
-                               
-                                helmSetFlags += " --set components.${svc}.imageOverride.repository=${REGISTRY}/${REGISTRY_USER}/otel-demo-${svc}"
-                                helmSetFlags += " --set components.${svc}.imageOverride.tag=${IMAGE_TAG}"
+                               if (svc != 'flagd-ui' && svc != 'load-generator') {
+                                   overrideYaml += "  ${svc}:\n    imageOverride:\n      repository: ${REGISTRY}/${REGISTRY_USER}/otel-demo-${svc}\n      tag: ${IMAGE_TAG}\n"
+                               }  
                             }
                         }
-
+                        
+                        writeFile file: 'image-overrides.yaml', text: overrideYaml
                         sh """
                             helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
                             helm repo update
@@ -150,7 +151,7 @@ pipeline {
                             helm upgrade --install ${HELM_RELEASE} open-telemetry/opentelemetry-demo \
                                 --namespace ${K8S_NAMESPACE} \
                                 -f ${VALUES_FILE} \
-                                ${helmSetFlags} \
+                                -f image-overrides.yaml \
                                 --wait --timeout 10m
                         """
                     }
