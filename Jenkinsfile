@@ -135,7 +135,7 @@ pipeline {
                         def helmSetFlags = ""
                         if (env.TARGET_SERVICES?.trim()) {
                             env.TARGET_SERVICES.split(' ').each { svc ->
-                                def helmKey = svc.replaceAll(/-([a-z])/) { it[1].toUpperCase() }
+                               
                                 helmSetFlags += " --set components.${helmKey}.imageOverride.repository=${REGISTRY}/${REGISTRY_USER}/otel-demo-${svc}"
                                 helmSetFlags += " --set components.${helmKey}.imageOverride.tag=${IMAGE_TAG}"
                             }
