@@ -136,8 +136,8 @@ pipeline {
                         if (env.TARGET_SERVICES?.trim()) {
                             env.TARGET_SERVICES.split(' ').each { svc ->
                                
-                                helmSetFlags += " --set components.${helmKey}.imageOverride.repository=${REGISTRY}/${REGISTRY_USER}/otel-demo-${svc}"
-                                helmSetFlags += " --set components.${helmKey}.imageOverride.tag=${IMAGE_TAG}"
+                                helmSetFlags += " --set components.${svc}.imageOverride.repository=${REGISTRY}/${REGISTRY_USER}/otel-demo-${svc}"
+                                helmSetFlags += " --set components.${svc}.imageOverride.tag=${IMAGE_TAG}"
                             }
                         }
 
