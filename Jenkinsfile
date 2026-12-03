@@ -71,13 +71,15 @@ pipeline {
                     def services = env.TARGET_SERVICES.split(' ')
                     services.each { svc ->
                         def imageName = "${REGISTRY}/${REGISTRY_USER}/otel-demo-${svc}:${IMAGE_TAG}"
+                        def dockerfilePath = (svc == 'cart') ? "src/cart/src/Dockerfile" : "src/${svc}/Dockerfile"
                         sh """
-                            # Build using docker compose so .env comments, variables, and Dockerfile paths resolve cleanly
-                            docker compose build ${svc}
+                            set -a
+                            source <(sed -e 's/#.*//' -e '/^[[:space:]]*\$/d' .env)
+                            set +a
                             
-                            # Tag the locally built compose image with your registry & commit SHA tag
-                            COMPOSE_IMG=\$(docker compose config --images ${svc})
-                            docker tag "\${COMPOSE_IMG}" "${imageName}"
+                            BUILD_ARGS=\$(sed -e 's/#.*//' -e '/^[[:space:]]*\$/d' .env | cut -d= -f1 | xargs -I{} echo "--build-arg {}=\${{}}")
+                            
+                            docker build \$BUILD_ARGS -f ${dockerfilePath} -t ${imageName} .
                             
                             # Scan the tagged image with Trivy
                             trivy image --exit-code 1 --severity CRITICAL --no-progress "${imageName}"
