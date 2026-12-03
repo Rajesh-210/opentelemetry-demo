@@ -131,31 +131,34 @@ pipeline {
                 KUBECONFIG = '/var/lib/jenkins/k8s-prod-kubeconfig.yaml'
             }
             steps {
-                    script {
-                        def helmSetFlags = ""
-                        if (env.TARGET_SERVICES?.trim()) {
-                            env.TARGET_SERVICES.split(' ').each { svc ->
-                               if (svc != 'flagd-ui' && svc != 'load-generator') {
-                                   overrideYaml += "  ${svc}:\n    imageOverride:\n      repository: ${REGISTRY}/${REGISTRY_USER}/otel-demo-${svc}\n      tag: ${IMAGE_TAG}\n"
-                               }  
-                            }
-                        }
-                        
-                        writeFile file: 'image-overrides.yaml', text: overrideYaml
-                        sh """
-                            helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
-                            helm repo update
+                sh '''
+                    helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
+                    helm repo update
 
-                            kubectl create namespace ${K8S_NAMESPACE} --dry-run=client -o yaml | kubectl apply -f -
+                    kubectl create namespace ${K8S_NAMESPACE} --dry-run=client -o yaml | kubectl apply -f -
 
-                            helm upgrade --install ${HELM_RELEASE} open-telemetry/opentelemetry-demo \
-                                --namespace ${K8S_NAMESPACE} \
-                                -f ${VALUES_FILE} \
-                                -f image-overrides.yaml \
-                                --wait --timeout 10m
-                        """
-                    }
-                
+                    OVERRIDE_FLAG=""
+                    if [ -n "${TARGET_SERVICES}" ]; then
+                        echo "components:" > image-overrides.yaml
+                        for svc in ${TARGET_SERVICES}; do
+                            if [ "$svc" != "flagd-ui" ] && [ "$svc" != "load-generator" ]; then
+                                cat << EOF >> image-overrides.yaml
+  ${svc}:
+    imageOverride:
+      repository: ${REGISTRY}/${REGISTRY_USER}/otel-demo-${svc}
+      tag: ${IMAGE_TAG}
+EOF
+                            fi
+                        done
+                        OVERRIDE_FLAG="-f image-overrides.yaml"
+                    fi
+
+                    helm upgrade --install ${HELM_RELEASE} open-telemetry/opentelemetry-demo \
+                        --namespace ${K8S_NAMESPACE} \
+                        -f ${VALUES_FILE} \
+                        ${OVERRIDE_FLAG} \
+                        --wait --timeout 10m
+                '''
             }
         }
     }
