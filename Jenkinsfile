@@ -127,8 +127,10 @@ pipeline {
         }
 
         stage('5. Deploy to Kubernetes via Helm') {
+            environment {
+                KUBECONFIG = '/var/lib/jenkins/k8s-prod-kubeconfig.yaml'
+            }
             steps {
-                withCredentials([file(credentialsId: "${KUBECONFIG_CREDS}", variable: 'KUBECONFIG')]) {
                     script {
                         def helmSetFlags = ""
                         if (env.TARGET_SERVICES?.trim()) {
@@ -152,7 +154,7 @@ pipeline {
                                 --wait --timeout 10m
                         """
                     }
-                }
+                
             }
         }
     }
