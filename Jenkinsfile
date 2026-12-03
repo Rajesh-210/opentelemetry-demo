@@ -33,7 +33,7 @@ pipeline {
         stage('1. Checkout & Secret Scan') {
             steps {
                 checkout scm
-                sh 'gitleaks detect --source . --verbose --redact --exit-code 1'
+                sh 'gitleaks detect --source . --log-opts="-n 1" --verbose --redact --exit-code 1'
             }
         }
 
